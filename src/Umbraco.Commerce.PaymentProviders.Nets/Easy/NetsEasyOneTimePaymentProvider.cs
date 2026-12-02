@@ -92,7 +92,9 @@ namespace Umbraco.Commerce.PaymentProviders
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
-                Logger.Warn(ex, "Failed to terminate Nets Easy payment {PaymentId} for order {OrderNumber} before creating a new one", ctx.Order.Properties["netsEasyPaymentId"]?.Value, ctx.Order.OrderNumber);
+                Logger.Warn("Failed to terminate the previous Nets Easy payment for order {OrderNumber} ({ProviderAlias}) before creating a new one", ctx.Order.OrderNumber, Alias);
+                // The exception text can carry the payment id in the request URL, so it is only logged at Debug.
+                Logger.Debug("Nets Easy payment {PaymentId} for order {OrderNumber} could not be terminated: {Error}", ctx.Order.Properties["netsEasyPaymentId"]?.Value, ctx.Order.OrderNumber, ex);
             }
 
             try
@@ -515,7 +517,8 @@ namespace Umbraco.Commerce.PaymentProviders
             {
                 // Nets answers 404 when it has no such payment and 409 when the payment can't be terminated, which we
                 // take to mean its checkout already completed. Either way there is nothing left to close. Other failures are thrown.
-                Logger.Info("Nets Easy payment {PaymentId} for order {OrderNumber} was not found or could not be terminated ({StatusCode}), so there was nothing to close", paymentId, context.Order.OrderNumber, ex.StatusCode);
+                Logger.Info("The previous Nets Easy payment for order {OrderNumber} ({ProviderAlias}) was not found or could not be terminated ({StatusCode}), so there was nothing to close", context.Order.OrderNumber, Alias, ex.StatusCode);
+                Logger.Debug("Nets Easy payment {PaymentId} for order {OrderNumber} could not be terminated: {Error}", paymentId, context.Order.OrderNumber, ex);
             }
         }
 

@@ -231,7 +231,7 @@ namespace Umbraco.Commerce.PaymentProviders.Nets.UnitTests
         }
 
         [Fact]
-        public async Task Given_A_Failed_Terminate_When_A_New_Form_Is_Built_Then_A_Warning_Names_The_Order_And_The_Payment()
+        public async Task Given_A_Failed_Terminate_When_A_New_Form_Is_Built_Then_A_Warning_Names_The_Order_And_Not_The_Payment()
         {
             // preparation
             QueueSuccessfulFormResponses(terminateStatus: 500);
@@ -240,9 +240,9 @@ namespace Umbraco.Commerce.PaymentProviders.Nets.UnitTests
             await NewProvider().GenerateFormAsync(NewContext(OldPaymentId));
 
             // asserts
-            Logger.Entries.Should().ContainSingle(e => e.Method == "Warn"
-                && e.Args.Contains(OldPaymentId)
-                && e.Args.Contains(OrderNumber));
+            Logger.Entries.Should().ContainSingle(e => e.Method == "Warn" && e.Args.Contains(OrderNumber));
+            AssertPaymentIdOnlyLoggedAtDebug();
+            Logger.Entries.Should().Contain(e => e.Method == "Debug" && e.Args.Contains(OldPaymentId));
         }
 
         [Fact]
@@ -260,7 +260,8 @@ namespace Umbraco.Commerce.PaymentProviders.Nets.UnitTests
             // asserts
             result.Form.Action.Should().Be(NewFormUrl);
             _http.CallLog.Should().HaveCount(3);
-            Logger.Entries.Should().ContainSingle(e => e.Method == "Warn" && e.Args.Contains(OldPaymentId) && e.Args.Contains(OrderNumber));
+            Logger.Entries.Should().ContainSingle(e => e.Method == "Warn" && e.Args.Contains(OrderNumber));
+            AssertPaymentIdOnlyLoggedAtDebug();
         }
 
         [Fact]
@@ -297,7 +298,8 @@ namespace Umbraco.Commerce.PaymentProviders.Nets.UnitTests
             // asserts
             await act.Should().NotThrowAsync();
             _http.CallLog.Should().ContainSingle();
-            Logger.Entries.Should().ContainSingle(e => e.Method == "Info" && e.Args.Contains(OldPaymentId) && e.Args.Contains(OrderNumber));
+            Logger.Entries.Should().ContainSingle(e => e.Method == "Info" && e.Args.Contains(OrderNumber));
+            AssertPaymentIdOnlyLoggedAtDebug();
         }
 
         [Fact]
@@ -329,7 +331,19 @@ namespace Umbraco.Commerce.PaymentProviders.Nets.UnitTests
             result.Form.Action.Should().Be(NewFormUrl);
             _http.CallLog.Should().HaveCount(3);
             Logger.Entries.Should().NotContain(e => e.Method == "Warn");
-            Logger.Entries.Should().ContainSingle(e => e.Method == "Info" && e.Args.Contains(OldPaymentId) && e.Args.Contains(OrderNumber));
+            Logger.Entries.Should().ContainSingle(e => e.Method == "Info" && e.Args.Contains(OrderNumber));
+            AssertPaymentIdOnlyLoggedAtDebug();
+        }
+
+        // Arguments are compared by equality elsewhere, so check their text here, which covers exceptions and their inner exceptions.
+        private void AssertPaymentIdOnlyLoggedAtDebug()
+        {
+            IEnumerable<string> aboveDebug = Logger.Entries
+                .Where(e => e.Method != "Debug")
+                .SelectMany(e => e.Args)
+                .Select(a => a?.ToString() ?? string.Empty);
+
+            aboveDebug.Should().NotContain(text => text.Contains(OldPaymentId));
         }
 
         private static bool HasInner<T>(Exception ex)
