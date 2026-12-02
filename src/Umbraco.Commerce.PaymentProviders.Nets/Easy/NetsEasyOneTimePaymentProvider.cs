@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
+using Flurl.Http;
 using Umbraco.Commerce.Common.Logging;
 using Umbraco.Commerce.Core.Api;
 using Umbraco.Commerce.Core.Models;
@@ -81,6 +82,18 @@ namespace Umbraco.Commerce.PaymentProviders
             // payment arrive with a key that no longer matches and fail authorization. Keeping the
             // key stable per order keeps every registered webhook verifiable. See issue #786.
             var webhookAuthKey = NetsWebhookAuthorization.ResolveAuthKey(ctx.Order.Properties["netsEasyWebhookAuthKey"]?.Value);
+
+            // A previous payment for this order would otherwise stay payable on Nets' page.
+            // Failing to terminate it must not stop the customer from getting a new one, but the
+            // caller's own cancellation still has to stop the checkout.
+            try
+            {
+                await TerminateStoredPaymentAsync(ctx, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                Logger.Warn(ex, "Failed to terminate Nets Easy payment {PaymentId} for order {OrderNumber} before creating a new one", ctx.Order.Properties["netsEasyPaymentId"]?.Value, ctx.Order.OrderNumber);
+            }
 
             try
             {
@@ -474,6 +487,36 @@ namespace Umbraco.Commerce.PaymentProviders
                 },
                 Form = new PaymentForm(paymentFormLink, PaymentFormMethod.Get)
             };
+        }
+
+        public override async Task CloseOpenPaymentAsync(PaymentProviderContext<NetsEasyOneTimeSettings> context, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+
+            await TerminateStoredPaymentAsync(context, cancellationToken).ConfigureAwait(false);
+        }
+
+        // Terminates the payment stored on the order, if any. Settings supply the key and host.
+        private async Task TerminateStoredPaymentAsync(PaymentProviderContext<NetsEasyOneTimeSettings> context, CancellationToken cancellationToken)
+        {
+            var paymentId = context.Order.Properties["netsEasyPaymentId"]?.Value;
+            if (string.IsNullOrWhiteSpace(paymentId))
+            {
+                return;
+            }
+
+            var client = new NetsEasyClient(GetNetsEasyClientConfig(context.Settings));
+
+            try
+            {
+                await client.TerminatePaymentAsync(paymentId, cancellationToken).ConfigureAwait(false);
+            }
+            catch (FlurlHttpException ex) when (ex.StatusCode == 409)
+            {
+                // Nets answers 409 when the payment can't be terminated, which we take to mean its checkout
+                // already completed. Either way there is nothing left to close. Other failures are thrown.
+                Logger.Info("Nets Easy payment {PaymentId} for order {OrderNumber} could not be terminated (409), so there was nothing to close", paymentId, context.Order.OrderNumber);
+            }
         }
 
         public override async Task<CallbackResult> ProcessCallbackAsync(PaymentProviderContext<NetsEasyOneTimeSettings> ctx, CancellationToken cancellationToken = default)
