@@ -43,7 +43,7 @@ namespace Umbraco.Commerce.PaymentProviders.Api
                 cancellationToken).ConfigureAwait(false);
         }
 
-        public async Task TerminatePaymentAsync(string paymentId, CancellationToken cancellationToken = default)
+        internal async Task TerminatePaymentAsync(string paymentId, CancellationToken cancellationToken = default)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(paymentId);
 
