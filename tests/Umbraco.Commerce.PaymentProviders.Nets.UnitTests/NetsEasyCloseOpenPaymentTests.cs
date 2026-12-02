@@ -14,6 +14,25 @@ using Umbraco.Commerce.PaymentProviders.Api.Models;
 
 namespace Umbraco.Commerce.PaymentProviders.Nets.UnitTests
 {
+    // Makes sure no spec in this project can reach a real host. HttpTest answers the specs that use it;
+    // any Flurl client created outside HttpTest gets this handler, which never forwards the request.
+    internal static class NoNetworkGuard
+    {
+#pragma warning disable CA2255 // ModuleInitializer is the only way to install the guard before any spec runs
+        [System.Runtime.CompilerServices.ModuleInitializer]
+#pragma warning restore CA2255
+        internal static void Install() => FlurlHttp.Clients.WithDefaults(b => b.AddMiddleware(() => new Handler()));
+
+        private sealed class Handler : DelegatingHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                throw new InvalidOperationException($"A spec tried to call {request.RequestUri} outside Flurl's HttpTest");
+            }
+        }
+    }
+
     // Feature: Terminate the old Nets Easy payment when a started payment is reset or checkout restarts.
     // Requests are intercepted by Flurl's HttpTest, so nothing leaves the process.
     public sealed class NetsEasyCloseOpenPaymentTests : IDisposable
@@ -77,8 +96,9 @@ namespace Umbraco.Commerce.PaymentProviders.Nets.UnitTests
         public async Task Given_A_Cancelled_Token_When_Closing_Then_The_Token_Reaches_The_Nets_Call()
         {
             // preparation
-            // Flurl's HttpTest ignores tokens, so step out of it: a real HttpClient given an already
-            // cancelled token throws before any I/O. Without the token the call would go to the network instead.
+            // Flurl's HttpTest ignores tokens, so step out of it. Outside HttpTest the client goes through
+            // NoNetworkGuard, which throws OperationCanceledException for a cancelled token and fails the call
+            // with another exception otherwise, so a dropped token fails the spec instead of reaching Nexi.
             _http.Dispose();
             using var cts = new CancellationTokenSource();
             await cts.CancelAsync();
@@ -262,12 +282,14 @@ namespace Umbraco.Commerce.PaymentProviders.Nets.UnitTests
             _http.CallLog.Should().NotContain(c => c.Request.Verb == HttpMethod.Post);
         }
 
-        // Scenario: the old payment is already gone (Nets answers 409 for a payment that can't be terminated any more)
-        [Fact]
-        public async Task Given_A_Payment_Nets_Cannot_Terminate_When_Closing_Then_It_Does_Not_Throw_And_Logs_Information()
+        // Scenario: the old payment is already gone (Nets answers 404 when it has no such payment and 409 when it can't be terminated any more)
+        [Theory]
+        [InlineData(404)]
+        [InlineData(409)]
+        public async Task Given_A_Payment_Nets_Cannot_Terminate_When_Closing_Then_It_Does_Not_Throw_And_Logs_Information(int status)
         {
             // preparation
-            _http.RespondWith(string.Empty, 409);
+            _http.RespondWith(string.Empty, status);
 
             // execution
             Func<Task> act = () => NewProvider().CloseOpenPaymentAsync(NewContext(OldPaymentId));
@@ -292,11 +314,13 @@ namespace Umbraco.Commerce.PaymentProviders.Nets.UnitTests
             _http.CallLog.Should().ContainSingle();
         }
 
-        [Fact]
-        public async Task Given_A_Payment_Nets_Cannot_Terminate_When_A_New_Form_Is_Built_Then_A_Form_Is_Returned_Without_A_Warning()
+        [Theory]
+        [InlineData(404)]
+        [InlineData(409)]
+        public async Task Given_A_Payment_Nets_Cannot_Terminate_When_A_New_Form_Is_Built_Then_A_Form_Is_Returned_Without_A_Warning(int status)
         {
             // preparation
-            QueueSuccessfulFormResponses(terminateStatus: 409);
+            QueueSuccessfulFormResponses(terminateStatus: status);
 
             // execution
             PaymentFormResult result = await NewProvider().GenerateFormAsync(NewContext(OldPaymentId));

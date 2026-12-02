@@ -511,11 +511,11 @@ namespace Umbraco.Commerce.PaymentProviders
             {
                 await client.TerminatePaymentAsync(paymentId, cancellationToken).ConfigureAwait(false);
             }
-            catch (FlurlHttpException ex) when (ex.StatusCode == 409)
+            catch (FlurlHttpException ex) when (ex.StatusCode is 404 or 409)
             {
-                // Nets answers 409 when the payment can't be terminated, which we take to mean its checkout
-                // already completed. Either way there is nothing left to close. Other failures are thrown.
-                Logger.Info("Nets Easy payment {PaymentId} for order {OrderNumber} could not be terminated (409), so there was nothing to close", paymentId, context.Order.OrderNumber);
+                // Nets answers 404 when it has no such payment and 409 when the payment can't be terminated, which we
+                // take to mean its checkout already completed. Either way there is nothing left to close. Other failures are thrown.
+                Logger.Info("Nets Easy payment {PaymentId} for order {OrderNumber} was not found or could not be terminated ({StatusCode}), so there was nothing to close", paymentId, context.Order.OrderNumber, ex.StatusCode);
             }
         }
 
