@@ -43,6 +43,23 @@ namespace Umbraco.Commerce.PaymentProviders.Api
                 cancellationToken).ConfigureAwait(false);
         }
 
+        internal async Task TerminatePaymentAsync(string paymentId, CancellationToken cancellationToken = default)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(paymentId);
+
+            // The id is sent as one path segment. A dot segment would be resolved away by the URI
+            // layer and move the request out of /v1/payments/, so it is refused outright.
+            if (paymentId is "." or "..")
+            {
+                throw new ArgumentException("Payment id is not a valid path segment.", nameof(paymentId));
+            }
+
+            // Nets answers a terminate with 204 No Content
+            await RequestAsync($"/v1/payments/{Uri.EscapeDataString(paymentId)}/terminate", async (req, ct) => await req
+                .PutAsync(cancellationToken: ct).ConfigureAwait(false),
+                cancellationToken).ConfigureAwait(false);
+        }
+
         public async Task<NetsCharge> ChargePaymentAsync(string paymentId, object data, CancellationToken cancellationToken = default)
         {
             return await RequestAsync($"/v1/payments/{paymentId}/charges", async (req, ct) => await req
